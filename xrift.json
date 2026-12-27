@@ -1,0 +1,10 @@
+{
+  "item": {
+    "title": "花移り ｜ 桜のテレポート",
+    "description": "陣の上に3秒立つと出発する、2地点をつなぐ転送アイテムです。Bの花を運んで行き先を決め、桜、夜桜、ホログラム、雷、影渡り、演出なしから選べます。",
+    "distDir": "./dist",
+    "buildCommand": "npm run build",
+    "thumbnailPath": "thumbnail.png",
+    "ignore": ["**/*.map", "**/*.d.ts", "**/index.html"]
+  }
+}

@@ -1,0 +1,16 @@
+node_modules/
+dist/
+output/
+*.log
+.xrift/
+.env
+.env.*
+*.vrm
+recordings/
+*.mp4
+*.mov
+*.mkv
+*.webm
+!docs/shadow.webm
+!docs/petal-transit.webm
+!docs/hologram-lightning.webm
