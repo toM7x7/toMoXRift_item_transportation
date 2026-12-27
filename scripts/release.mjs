@@ -1,4 +1,6 @@
 import { chromium } from 'playwright'
+import { createServer } from 'vite'
+import { checkHandoff } from './handoff.mjs'
 import { readFileSync } from 'node:fs'
 import assert from 'node:assert/strict'
 const browser = await chromium.launch({
@@ -7,21 +9,25 @@ const browser = await chromium.launch({
 })
 const page = await browser.newPage({ viewport: { width: 1120, height: 820 } })
 const errors = []
+const server = await createServer({ server: { host: '127.0.0.1', port: 0, hmr: false } })
 page.on('pageerror', (e) => errors.push(e.message))
 page.on('console', (m) => {
   if (m.type() === 'error') errors.push(m.text().slice(0, 240))
 })
 try {
+  await server.listen()
+  const base = server.resolvedUrls.local[0]
+  let build = 'dist'
   // Replace only the local development harness import. Load the built entry
   // and inject the same shared modules the harness itself already imported.
   // Vite excludes dist from watching. Serve the exact on-disk build for
   // every entry/chunk request so a previous build cannot be tested instead.
   const loaded=new Set()
-  await page.route('http://127.0.0.1:5493/dist/**',async route=>{
+  await page.route(base+'dist/**',async route=>{
     const file=new URL(route.request().url()).pathname.split('/').pop()
     if(!/^[a-zA-Z0-9_-]+\.js$/.test(file))return route.abort()
     loaded.add(file)
-    await route.fulfill({contentType:'application/javascript',body:readFileSync('dist/'+file)})
+    await route.fulfill({contentType:'application/javascript',body:readFileSync(build+'/'+file)})
   })
   await page.route('**/src/dev.tsx*', async (route) => {
     const response = await route.fetch()
@@ -54,7 +60,7 @@ try {
   }
   petalRemote.init(shared)
   const {Item,config}=(await petalRemote.get('./Item'))()
-  window.releaseOK=!!config&&typeof Item==='function'`
+  window.releaseOK=config?.singlePlace===true&&typeof Item==='function'`
     const replaced = body.replace(
       /import\s*\{\s*Item\s*\}\s*from\s*["']\/src\/Item\.tsx[^"']*["'];?/,
       replacement,
@@ -63,13 +69,20 @@ try {
     console.log('Shared modules', urls)
     await route.fulfill({ response, body: replaced })
   })
-  await page.goto('http://127.0.0.1:5493/', { timeout: 60000 })
+  if (process.argv.includes('--compare-v5')) {
+    build = 'output/v5'
+    await checkHandoff(page, base, true)
+    loaded.clear()
+    build = 'dist'
+  }
+  await checkHandoff(page, base, false)
+  await page.goto(base, { timeout: 60000 })
   await page.waitForFunction(() => window.releaseOK && window.lab?.ready, null, { timeout: 22000 })
   console.log('files',Array.from(loaded),'first frame',await page.evaluate(()=>window.lab.actions))
   assert.equal(loaded.size,3)
   await page.waitForFunction(()=>window.lab.actions.includes('petal-transit:test:A:shadow'),null,{timeout:12000})
   console.log('registered after mount',await page.evaluate(()=>window.lab.actions.length))
-  const modes = ['shadow', 'hologram', 'lightning', 'sakura']
+  const modes = ['shadow', 'hologram', 'lightning', 'sakura', 'night']
   for (const [i, mode] of modes.entries()) {
     await page.waitForFunction(s=>window.lab.actions.includes('petal-transit:test:A:'+s),mode,{timeout:5000})
     assert(await page.evaluate((s) => window.lab.press('test:A:' + s), mode))
@@ -104,4 +117,5 @@ try {
 } finally {
   if (errors.length) console.error(errors)
   await browser.close()
+  await server.close()
 }

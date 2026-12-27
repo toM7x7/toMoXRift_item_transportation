@@ -132,7 +132,14 @@ function register(scene: Scene, effect: Effect) {
 }
 
 const owned = new WeakSet<Material>()
-export function makeSkin(scene: Scene, target: Target, id: string, height: number, color = 0xff87b2) {
+export function makeSkin(
+  scene: Scene,
+  target: Target,
+  id: string,
+  height: number,
+  color = 0xff87b2,
+  handoff = { hidden: false },
+) {
   const cut = { value: 0 },
     mode = { value: 0 },
     sink = { value: 0 },
@@ -140,6 +147,10 @@ export function makeSkin(scene: Scene, target: Target, id: string, height: numbe
     near = { value: 0 }
   const variants = new Map<Material, MeshBasicMaterial>(),
     saved: Swap[] = []
+  // Swap just the captured mesh materials. Hiding the parent would also
+  // suppress unrelated children such as held objects and interaction targets.
+  const hidden = new MeshBasicMaterial({ visible: false })
+  owned.add(hidden)
   const scratch = new Vector3()
   function variant(m: Material) {
     if (owned.has(m)) throw Error('Already transforming')
@@ -227,7 +238,7 @@ export function makeSkin(scene: Scene, target: Target, id: string, height: numbe
   const unregister = register(scene, {
     restore,
     before() {
-      if (!active || failed) return
+      if (failed || (!active && !handoff.hidden)) return
       try {
         if (
           !within(scope, scene) ||
@@ -238,7 +249,12 @@ export function makeSkin(scene: Scene, target: Target, id: string, height: numbe
           return
         }
         const p = hips.getWorldPosition(scratch).sub(origin.value)
-        if (Math.hypot(p.x, p.z) > 0.85 || Math.abs(p.y) > height + 0.3) return
+        const displaced = Math.hypot(p.x, p.z) > 0.85 || Math.abs(p.y) > height + 0.3
+        // A remote rig can still be between pads after the arrival packet.
+        // Its original marker must still match. Outside the handoff, keep
+        // the distance guard for a local rig without a remote marker.
+        if (displaced && !marker && !handoff.hidden) return
+        const conceal = handoff.hidden || displaced
         for (const mesh of meshes) {
           if (!within(mesh, scope)) {
             failed = true
@@ -246,7 +262,7 @@ export function makeSkin(scene: Scene, target: Target, id: string, height: numbe
             return
           }
           const before = mesh.material
-          const after = Array.isArray(before) ? before.map(variant) : variant(before)
+          const after = conceal ? hidden : Array.isArray(before) ? before.map(variant) : variant(before)
           saved.push({ mesh, before, after })
           mesh.material = after
         }
@@ -283,6 +299,7 @@ export function makeSkin(scene: Scene, target: Target, id: string, height: numbe
     },
     dispose() {
       unregister()
+      hidden.dispose()
       for (const v of variants.values()) v.dispose()
       variants.clear()
     },

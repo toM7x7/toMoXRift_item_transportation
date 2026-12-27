@@ -10,7 +10,7 @@ export function transfer(ctx: VisualContext, name: string) {
   let skin: ReturnType<typeof makeSkin> | undefined
   try {
     const target = ctx.allowSkin && locate(ctx.scene, ctx.id, ctx.local, ctx.foot, ctx.height)
-    if (target) skin = makeSkin(ctx.scene, target, ctx.id, ctx.height, ctx.style.tint)
+    if (target) skin = makeSkin(ctx.scene, target, ctx.id, ctx.height, ctx.style.tint, ctx.handoff)
   } catch {
     /* unidentified or unsupported rig */
   }

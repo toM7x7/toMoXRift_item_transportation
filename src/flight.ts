@@ -36,6 +36,7 @@ export function createFlight(
     origin = age >= (plan.jump - 0.08) * 1000 && distance(actor.feet, to) < 1 ? vector(from) : foot.clone()
 
   const end = vector(to)
+  const handoff = { hidden: false }
   let visual: Visual | undefined
   try {
     if (msg.style !== 'off')
@@ -48,6 +49,7 @@ export function createFlight(
         pad: vector(from),
         end,
         foot,
+        handoff,
         allowSkin,
         plan,
         seed: msg.seed,
@@ -62,16 +64,14 @@ export function createFlight(
   function frame(now: number, feet: Point, first: boolean, camera: T.Camera) {
     const elapsed = (now - start) / 1000
     foot.fromArray(feet)
-    const action = step(
-      state,
-      elapsed,
-      plan,
-      local,
-      foot.distanceTo(origin) < 0.57,
-      distance(feet, to) < 0.85,
-    )
+    const atSource = foot.distanceTo(origin) < 0.57
+    const action = step(state, elapsed, plan, local, atSource, distance(feet, to) < 0.85)
     if (action === 'stop' || action === 'cancel') return action
     const t = elapsed - state.lag
+    // The renderer can interpolate the rig independently of getMovement().
+    // Cover both an early position packet and a late arrival, even when the
+    // effect clock is held exactly at rebuild while waiting for the packet.
+    handoff.hidden = (t >= plan.jump || !atSource) && (!state.arrived || t < plan.rebuild)
     if (!state.sent && local && t < 0.43) origin.copy(foot)
     if (state.arrived) end.copy(foot)
     try {

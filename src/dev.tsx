@@ -76,6 +76,9 @@ const lab = {
   menu: [] as number[],
   progress: 0,
   grounded: false,
+  // Observer test: move the rendered rig independently from getMovement().
+  renderedFeet: null as Point | null,
+  subject: null as T.Object3D | null,
   async enter() {
     if (walking || lab.active) return
     walking = true
@@ -222,7 +225,9 @@ function Actor({ model }: { model: T.Object3D }) {
     return g
   }, [model])
   useFrame(() => {
-    root.position.copy(p)
+    if (remote && lab.renderedFeet) root.position.fromArray(lab.renderedFeet)
+    else root.position.copy(p)
+    if (remote) lab.subject = model
     root.updateMatrixWorld(true)
   }, -1)
   return <primitive object={root} />

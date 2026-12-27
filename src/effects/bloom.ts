@@ -14,6 +14,7 @@ export interface VisualContext {
   pad: T.Vector3
   end: T.Vector3
   foot: T.Vector3
+  handoff: { hidden: boolean }
   plan: Timing
   seed: number
   style: EffectStyle
@@ -80,7 +81,7 @@ export function bloom(ctx: VisualContext): Visual {
       attempted = true
       // The host already updates the scene for rendering. Do not force a second full update.
       target = locate(scene, id, local, foot, height)
-      if (target) skin = makeSkin(scene, target, id, height, style.tint)
+      if (target) skin = makeSkin(scene, target, id, height, style.tint, ctx.handoff)
       return
     }
     if (!target) return

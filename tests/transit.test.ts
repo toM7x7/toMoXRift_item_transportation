@@ -250,6 +250,104 @@ function model(scene: T.Scene, id?: string) {
   scene.updateMatrixWorld(true)
   return { mesh, hips, root }
 }
+// An observer can receive B while the renderer is still interpolating A -> B.
+// In the recording two consecutive 30 Hz frames showed the original avatar.
+for (const style of ['sakura', 'night', 'hologram', 'lightning', 'shadow'] as const) {
+  test(style + ' hides the selected avatar throughout the two interpolated frames', (t) => {
+    t.mock.method(performance, 'now', () => 0)
+    const scene = new T.Scene(), camera = new T.PerspectiveCamera()
+    const { root, mesh } = model(scene, 'traveller')
+    const original = mesh.material
+    const spectator = model(scene, 'spectator')
+    spectator.mesh.material = original
+    spectator.root.position.x = 2
+    const plan = timing(4, style)
+    const f = createFlight(
+      scene, { id: 'traveller', feet: [0, 0, 0], height: 1.7, first: false, local: false },
+      [0, 0, 0], [4, 0, 0], { kind: 'begin', seed: 7, side: 'A', style }, 0,
+    )
+    const draw = (time: number, reported: number, rendered: number) => {
+      root.position.x = rendered
+      scene.updateMatrixWorld(true)
+      assert.equal(f.frame(time * 1000, [reported, 0, 0], false, camera), 'play')
+      Reflect.apply(scene.onBeforeRender, scene, [])
+      const visible = mesh.material.visible
+      const raw = mesh.material === original
+      assert.equal(spectator.mesh.material, original)
+      assert.equal(original.visible, true)
+      Reflect.apply(scene.onAfterRender, scene, [])
+      assert.equal(mesh.material, original)
+      return { visible, raw }
+    }
+    try {
+      draw(0.01, 0, 0)
+      draw(0.04, 0, 0)
+      assert.deepEqual(draw(plan.jump - 0.1, 0, 0), { visible: true, raw: false })
+      const crossing = [1, 2].map(i => draw(plan.jump + i / 30, 4, 4 * i / 3))
+      assert.equal(crossing.filter(frame => frame.raw).length, 0, 'normal skin leaked')
+      assert(crossing.every(frame => !frame.visible))
+      assert.deepEqual(draw(plan.rebuild + 0.1, 4, 4), { visible: true, raw: false })
+      assert.deepEqual(draw(plan.end - 0.01, 4, 4), { visible: true, raw: true })
+    } finally {
+      f.dispose()
+    }
+    assert.equal(mesh.material, original)
+    assert(!isBusy(scene, 'traveller'))
+  })
+}
+
+test('early or late movement, vertical interpolation and cancelled flights keep the swap bounded', (t) => {
+  t.mock.method(performance, 'now', () => 0)
+  const scene = new T.Scene(), camera = new T.PerspectiveCamera()
+  const { mesh, root } = model(scene, 'r')
+  const original = mesh.material
+  const before = scene.onBeforeRender
+  const plan = timing(6, 'lightning')
+  for (const early of [true, false]) {
+    const f = createFlight(
+      scene, { id: 'r', feet: [0, 0, 0], height: 1.7, first: false, local: false },
+      [0, 0, 0], [0, 6, 0], { kind: 'begin', seed: 8, side: 'A', style: 'lightning' }, 0,
+    )
+    const check = (time: number, y: number, rendered: number) => {
+      root.position.y = rendered
+      scene.updateMatrixWorld(true)
+      assert.equal(f.frame(time * 1000, [0, y, 0], false, camera), 'play')
+      Reflect.apply(scene.onBeforeRender, scene, [])
+      assert.equal(mesh.material.visible, false)
+      Reflect.apply(scene.onAfterRender, scene, [])
+      assert.equal(mesh.material, original)
+    }
+    if (early) {
+      check(plan.jump - 0.08, 3, 3)
+      check(plan.jump, 6, 4.5)
+      check(plan.rebuild + 0.05, 6, 3)
+    } else {
+      check(plan.jump, 0, 0)
+      check(plan.rebuild + 0.45, 0, 3)
+    }
+    Reflect.apply(scene.onBeforeRender, scene, [])
+    assert.equal(mesh.material.visible, false)
+    f.dispose()
+    assert.equal(mesh.material, original)
+    assert.equal(scene.onBeforeRender, before)
+    root.position.y = 0
+    scene.updateMatrixWorld(true)
+  }
+})
+
+test('a changed remote identity cannot be concealed, even during the handoff', () => {
+  const scene = new T.Scene(), foot = new T.Vector3()
+  const { mesh } = model(scene, 'r')
+  const original = mesh.material
+  const target = locate(scene, 'r', false, foot, 1.7)!
+  const fx = makeSkin(scene, target, 'r', 1.7, 0xff87b2, { hidden: true })
+  target.marker!.userData.id = 'remote-player-another'
+  Reflect.apply(scene.onBeforeRender, scene, [])
+  assert.equal(mesh.material, original)
+  Reflect.apply(scene.onAfterRender, scene, [])
+  fx.dispose()
+})
+
 test('reject ambiguous actor, isolate marker, sample the posed surface', () => {
   const scene = new T.Scene(),
     foot = new T.Vector3()
