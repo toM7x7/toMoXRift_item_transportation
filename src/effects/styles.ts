@@ -10,20 +10,40 @@ export type EffectStyle = {
   motion: { rise: number; flutter: number; turn: number }
 }
 export function petalGeometry() {
-  const shape = new T.Shape()
-  shape.moveTo(0, -1)
-  shape.bezierCurveTo(-0.96, -0.15, -0.69, 1.52, 0, 0.77)
-  shape.bezierCurveTo(0.69, 1.52, 0.96, -0.15, 0, -1)
-  const geo = new T.ShapeGeometry(shape, 5)
-  const pos = geo.attributes.position
-  for (let i = 0; i < pos.count; i++) pos.setZ(i, 0.45 * pos.getX(i) ** 2 + 0.15 * pos.getY(i) ** 2)
-  geo.computeVertexNormals()
+  // A cupped, asymmetrical blade with two lobes and a cleft at the lip.
+  const position: number[] = [],
+    rgb: number[] = [],
+    index: number[] = []
+  const width = [0.02, 0.23, 0.47, 0.6, 0.65, 0.6, 0.5, 0.37]
+  const row = [-1, -0.66, -0.29, 0.09, 0.39, 0.67, 0.88, 1]
+  for (let j = 0; j < row.length; j++) {
+    const u = j / (row.length - 1)
+    for (let i = 0; i <= 4; i++) {
+      const x = (i - 2) / 2
+      const notch = j === 7 ? (i === 2 ? 0.23 : Math.abs(x) === 1 ? 0.04 : 0) : j === 6 && i === 2 ? 0.15 : 0
+      position.push(
+        x * width[j],
+        row[j] - notch,
+        0.3 * x * x * Math.sin(u * 2.6) + 0.21 * x * u * u - 0.21 * u * u + 0.05 * Math.abs(x),
+      )
+      const value = 0.69 + 0.38 * u + 0.12 * x + (i === 2 ? 0.12 : 0)
+      rgb.push(value, value * (0.46 + 0.65 * u), value * (0.69 + 0.36 * u))
+      if (i && j) {
+        const k = 5 * j + i
+        index.push(k - 6, k - 5, k, k - 6, k, k - 1)
+      }
+    }
+  }
+  const geo = new T.BufferGeometry()
+  geo.setAttribute('position', new T.Float32BufferAttribute(position, 3))
+  geo.setAttribute('color', new T.Float32BufferAttribute(rgb, 3))
+  geo.setIndex(index)
   return geo
 }
 const sakura: EffectStyle = {
   name: '桜',
   tint: 0xff87b2,
-  palette: [0xff88b1, 0xff598a, 0xffcade, 0xffefef, 0xff9bc3],
+  palette: [0xff9eb8, 0xf85a84, 0xffd5df, 0xfff6e9, 0xffc8b7],
   geometry: petalGeometry,
   count: { first: 170, observer: 420 },
   motion: { rise: 1, flutter: 1, turn: 1 },
@@ -34,7 +54,7 @@ export const styles = {
     ...sakura,
     name: '夜桜',
     tint: 0xbea4ff,
-    palette: [0xcca9ff, 0x9075ff, 0x92dfff, 0xffe8fc, 0xf59aff],
+    palette: [0xcdabff, 0x9978ff, 0x6be2ff, 0xcdfaff, 0xe593f7],
     motion: { rise: 0.72, flutter: 1.24, turn: 0.72 },
   },
   off: { ...sakura, name: 'なし' },

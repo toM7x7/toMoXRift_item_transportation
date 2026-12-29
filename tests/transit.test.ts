@@ -166,6 +166,34 @@ test('both scans rise, switch the visible half and hide the avatar until arrival
     assert(scanAt(plan.rebuild, true, plan, height).level < 0.03)
   }
 })
+test('the scan never erases the completed body during the final color fade', () => {
+  const plan = timing(4, 'hologram')
+  for (const height of [0.4, 1.7, 3.5]) {
+    for (const rate of [24, 30, 60, 90]) {
+      for (let frame = 0; frame / rate < 0.22; frame++) {
+        const scan = scanAt(plan.end - 0.22 + frame / rate, true, plan, height)
+        assert.equal(scan.side, 'reveal')
+        assert(scan.level > height, 'the revealed half-space must include the head')
+      }
+    }
+  }
+})
+test('no effect appears at world zero on the frame that creates a flight', () => {
+  for (const style of ['sakura', 'night', 'lightning', 'hologram', 'shadow'] as const) {
+    const scene = new T.Scene()
+    const flight = createFlight(
+      scene,
+      { id: 'me', feet: [3, 1, 0], height: 1.8, first: false, local: true },
+      [3, 1, 0], [7, 1, 0],
+      { kind: 'begin', seed: 33, side: 'A', style }, 0, false,
+    )
+    const visible: T.Mesh[] = []
+    scene.traverseVisible(o => {if (o instanceof T.Mesh) visible.push(o)})
+    assert.equal(visible.length, 0, style)
+    flight.dispose()
+    assert.equal(scene.children.length, 0)
+  }
+})
 test('delayed arrival starts at the floor and never calls teleport on the viewer', () => {
   const s = init(),
     plan = timing(3, 'hologram')
@@ -174,7 +202,9 @@ test('delayed arrival starts at the floor and never calls teleport on the viewer
   assert.equal(1.84 - s.lag, plan.rebuild)
   assert.equal(s.sent, false)
 })
-test('energy effects restore the original skin, detach the ring and release the player after a jump', () => {
+test('energy effects restore the original skin, detach the ring and release the player after a jump', (t) => {
+  // Geometry setup time must not advance this deterministic 60 Hz simulation.
+  t.mock.method(performance, 'now', () => 0)
   for (const style of ['hologram', 'lightning', 'shadow'] as const) {
     const scene = new T.Scene(),
       camera = new T.PerspectiveCamera()
@@ -379,6 +409,28 @@ test('include rigid hair and low hips but leave an attached interactive prop alo
   const target = locate(scene, 'me', true, foot, 1.85)!
   assert(target.meshes.includes(hair))
   assert(!target.meshes.includes(prop))
+})
+test('the first tint preserves transparency, sidedness and depth on lit accessories', () => {
+  const scene = new T.Scene()
+  const foot = new T.Vector3()
+  const { mesh } = model(scene)
+  const hair = new T.Mesh(new T.SphereGeometry(0.2), new T.MeshStandardMaterial({
+    transparent: true, depthWrite: false, opacity: 0.3, roughness: 0.6, side: T.FrontSide,
+  }))
+  mesh.skeleton.bones[1].add(hair)
+  const original = hair.material
+  const target = locate(scene, 'me', true, foot, 1.6)!
+  const fx = makeSkin(scene, target, 'me', 1.6)
+  fx.update(0.1601, foot, true)
+  Reflect.apply(scene.onBeforeRender, scene, [])
+  assert.notEqual(hair.material, original)
+  assert(hair.material instanceof T.MeshStandardMaterial)
+  for (const key of ['opacity', 'transparent', 'depthWrite', 'side', 'alphaTest', 'roughness'] as const) {
+    assert.equal(hair.material[key], original[key])
+  }
+  Reflect.apply(scene.onAfterRender, scene, [])
+  assert.equal(hair.material, original)
+  fx.dispose()
 })
 test('restore material after nested renders, thrown render and unmount; preserve third-party replacements', async () => {
   const scene = new T.Scene(),

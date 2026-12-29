@@ -12,8 +12,9 @@ export function scanAt(t: number, arrived: boolean, plan: Timing, height: number
   const fraction = clamp((t - start) / (finish - start))
   const y = 0.022 + (height * 1.1 + 0.065) * (0.54 * fraction + 0.46 * ease(fraction))
   const side = incoming ? 'reveal' : 'erase'
-  const level =
-    (!incoming && fraction >= 1) || (arrived && !incoming) ? 1000 : incoming && fraction >= 1 ? -1000 : y
+  // Above the head: erase keeps nothing, reveal keeps everything. A
+  // negative sentinel here would erase the completed avatar for five frames.
+  const level = fraction >= 1 || (arrived && !incoming) ? 1000 : y
   const opacity = ease((t - start + 0.17) / 0.17) * ease((finish + 0.14 - t) / 0.16)
   return { incoming, fraction, side, level, y, opacity } as const
 }
@@ -53,7 +54,9 @@ export function hologram(ctx: VisualContext): Visual {
       const trail = Math.min(height * 0.54, 0.93, Math.max(0.035, s.y))
       wall.mesh.scale.set(r * 0.9, trail, r * 0.9)
       wall.light(t, 1, alpha, first)
-      fx.skin?.slice(foot, first, s.level, t < 0.105 || t > plan.end - 0.115 ? 'normal' : s.side)
+      const wash = ease((t - 0.035) / 0.21) * ease((plan.end - 0.025 - t) / 0.19)
+      fx.root.visible = true
+      fx.skin?.slice(foot, first, s.level, wash < 0.001 ? 'normal' : s.side, wash)
       fx.root.userData.pass = s.incoming ? 'in' : 'out'
       fx.root.userData.height = s.y
     },

@@ -32,7 +32,8 @@ export function bloom(ctx: VisualContext): Visual {
   right.normalize()
   const count = ctx.first ? style.count.first : style.count.observer,
     rng = random(seed)
-  const material = new T.MeshBasicMaterial({ side: T.DoubleSide, toneMapped: false })
+  const night = style.motion.turn < 1
+  const material = new T.MeshBasicMaterial({ side: T.DoubleSide, toneMapped: false, vertexColors: true })
   const geo = style.geometry()
   const cloud = new T.InstancedMesh(geo, material, count)
   cloud.frustumCulled = false
@@ -62,9 +63,12 @@ export function bloom(ctx: VisualContext): Visual {
       b,
       leave,
       join: plan.end - leave,
-      size: scale * (0.023 + rng() * 0.044),
-      drift: (rng() - 0.5) * 0.42,
-      spin: (6 + rng() * 10) * style.motion.turn,
+      sampledAt: -1,
+      size: scale * (0.014 + 0.044 * rng() ** 1.6),
+      drift: (rng() - 0.5) * 0.48,
+      spin: (rng() < 0.5 ? -1 : 1) * (3 + rng() * 7) * style.motion.turn,
+      lane: i % 3,
+      spread: rng() ** 2,
     }
   })
   cloud.visible = false
@@ -113,6 +117,7 @@ export function bloom(ctx: VisualContext): Visual {
       }
       s.q.copy(tmp)
       s.join = plan.end - when(tmp)
+      if (arrived) s.sampledAt = t
       cloud.userData.surface = true
     }
   }
@@ -126,34 +131,50 @@ export function bloom(ctx: VisualContext): Visual {
       skin = undefined
     }
     skin?.update(phase, foot, first)
-    cloud.visible = phase > 0.4
+    cloud.visible = phase > 0.35
     if (!cloud.visible) return
     if (first) camera.getWorldPosition(cam)
     for (let i = 0; i < count; i++) {
-      const { p, q, a, b, leave, join, size, drift, spin } = points[i]
-      if (t <= leave || t >= join) {
+      const { p, q, a, b, leave, size, drift, spin, lane, spread, sampledAt } = points[i]
+      // Blend the new pose and its binding time together. Replacing one
+      // without the other would teleport a whole batch of petals at once.
+      const pull =
+        sampledAt < 0 ? 0 : ease((t - sampledAt) / Math.min(0.16, Math.max(0.01, points[i].join - sampledAt)))
+      const join = (plan.end - leave) * (1 - pull) + points[i].join * pull
+      // A few petals unfurl just ahead of the cut, breaking up the outline
+      // along the neckline and shoulders before the last sliver vanishes.
+      const overlap = i % 4 === 0 ? 0.078 : 0.024
+      if (t <= leave - overlap || t >= join + overlap) {
         cloud.instanceMatrix.array.fill(0, i * 16, i * 16 + 16)
         continue
       }
       const f = clamp((t - leave) / (join - leave)),
         u = f + drift * Math.sin(Math.PI * f)
+      const edge = Math.min(t - leave, join - t)
+      const liftOff = ease((edge + overlap) / 0.082) * (1 - ease(edge / 0.18))
       const arc = Math.sin(Math.PI * u),
         along = ease(u)
-      const flutter = (0.34 * Math.sin(a + 7 * u) + 0.17 * Math.sin(b + 13 * u)) * arc * style.motion.flutter
-      const lift =
-        arc *
-        (0.54 + distanceBoost + 0.39 * Math.cos(b + 6 * u) + 0.17 * Math.sin(a + 12 * u)) *
-        style.motion.rise
+      // A common gust carries the petals. Local eddies keep the individual
+      // paths distinct without the jitter of drawing new random velocities.
+      const twist = u * (night ? 7.8 : 4.4) + lane * 2.094
+      const roll = twist + 0.54 * Math.sin(b + 4 * u)
+      const fan = (night ? 0.36 : 0.2) + 0.32 * spread
+      const lift = (0.34 + distanceBoost + 0.12 * height) * style.motion.rise
+      const sway = (fan * Math.cos(roll) + 0.13 * Math.sin(a + 8 * u)) * style.motion.flutter
+      const thermal = fan * Math.sin(roll) + 0.13 * Math.cos(a + 9 * u)
+      const squeeze = 1 - (night ? 0.78 : 0.62) * arc
       dummy.position.lerpVectors(origin, end, along)
-      dummy.position.addScaledVector(p, (1 - along) * (1 - 0.63 * arc))
-      dummy.position.addScaledVector(q, along * (1 - 0.63 * arc))
-      dummy.position.addScaledVector(right, flutter)
-      dummy.position.y += lift + height * 0.35 * arc
-      dummy.position.x += arc * 0.18 * Math.cos(a + 6 * u)
-      dummy.position.z += arc * 0.18 * Math.sin(a + 6 * u)
-      dummy.rotation.set(a + spin * u, b + u * 10, a + u * 8)
+      dummy.position.addScaledVector(p, (1 - along * pull) * squeeze)
+      dummy.position.addScaledVector(q, along * pull * squeeze)
+      dummy.position.addScaledVector(right, (sway + 0.16 * Math.sin(u * 5)) * arc)
+      dummy.position.x += 0.076 * liftOff * Math.cos(a)
+      dummy.position.z += 0.076 * liftOff * Math.sin(a)
+      dummy.position.y += 0.076 * liftOff * Math.sin(b)
+      dummy.position.y += arc * (lift + height * (1 - squeeze) * 0.44 + thermal)
+      dummy.position.y = Math.max(dummy.position.y, Math.min(origin.y, end.y) + 0.025)
+      dummy.rotation.set(a + spin * u, b + 3.1 * u + 0.7 * Math.sin(a + u * 12), roll + spin * u * 0.62)
       const fade = first ? ease((dummy.position.distanceTo(cam) - 0.4) / 0.48) : 1
-      dummy.scale.setScalar(size * fade * ease(Math.min(t - leave, join - t) / 0.05))
+      dummy.scale.setScalar(size * fade * ease((edge + overlap) / 0.062))
       dummy.updateMatrix()
       cloud.setMatrixAt(i, dummy.matrix)
     }

@@ -1,3 +1,4 @@
+import { createServer } from 'vite'
 import { chromium } from 'playwright'
 import { mkdirSync } from 'node:fs'
 import assert from 'node:assert/strict'
@@ -32,9 +33,13 @@ const grab = async () => {
   else await tap()
   await wait(480)
 }
+const server = await createServer({ server: { host: '127.0.0.1', port: 0, hmr: false } })
 try {
-  await page.goto('http://127.0.0.1:5493/?play&setup', { timeout: 90000 })
-  await page.waitForFunction(() => window.lab?.ready)
+  await server.listen()
+  await page.goto(server.resolvedUrls.local[0] + '?play&setup', { timeout: 90000 })
+  await page.waitForFunction(
+    () => window.lab?.ready && window.lab.grounded && Math.abs(window.lab.feet[1]) < 0.08,
+  )
   await wait(750)
   console.log('before', await info())
   await snap('start')
@@ -67,17 +72,44 @@ try {
   console.log('confirmed', await info())
   assert(await has('B:shadow'))
   assert(Math.abs((await info())[3]) < 0.015)
-  await page.keyboard.down('w')
-  await page.waitForFunction((z) => window.lab.feet[2] < z - 0.77, coords[2])
-  await page.keyboard.up('w')
-  await page.waitForFunction(() => window.lab.active, null, { timeout: 7500 })
+  // Aim for the actual ring. Pointer carry and touch grip use different
+  // offsets. Correct any overshoot with short steps, as in manual testing.
+  const goal = await page.evaluate(() => window.lab.destination)
+  assert.equal(goal.length, 3)
+  for (let i = 0; i < 5; i++) {
+    const feet = (await info())[1]
+    if (await page.evaluate(() => window.lab.departures.length)) break
+    const dz = feet[2] - goal[2],
+      dx = feet[0] - goal[0]
+    console.log('distance from B', dx, dz)
+    if (Math.hypot(dx, dz) < 0.45) break
+    const axis = Math.abs(dx) > Math.abs(dz) ? 0 : 2
+    const diff = axis === 0 ? dx : dz
+    const key = axis === 0 ? (diff > 0 ? 'a' : 'd') : diff > 0 ? 'w' : 's'
+    await page.keyboard.down(key)
+    await page.waitForFunction(
+      ({ goal, axis, diff }) => (window.lab.feet[axis] - goal[axis]) * Math.sign(diff) < 0.31,
+      { goal, axis, diff },
+      { timeout: 4500 },
+    )
+    await page.keyboard.up(key)
+    await wait(390)
+  }
+  // A busy GPU can finish a flight between two screenshots. Check the
+  // recorded rising edge and launch point rather than sampling a transient.
+  await page.waitForFunction(() => window.lab.departures.length > 0, null, { timeout: 12000 })
+  const [onPad] = await page.evaluate(() => window.lab.departures)
+  console.log('departed', onPad, 'from pad', goal)
+  assert(Math.hypot(onPad[0] - goal[0], onPad[2] - goal[2]) < 0.58)
   await page.waitForFunction(() => Math.abs(window.lab.feet[2]) < 0.15 && !window.lab.active, null, {
     timeout: 6500,
   })
   await snap('home')
   await wait(3780)
   assert(Math.abs((await info())[1][2]) < 0.15)
+  assert.equal(await page.evaluate(() => window.lab.departures.length), 1)
   console.log('marker and automatic return OK')
 } finally {
   await browser.close()
+  await server.close()
 }

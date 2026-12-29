@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef } from 'react'
+import { useEffect, useMemo } from 'react'
 import { useFrame } from '@react-three/fiber'
 import * as T from 'three'
 import { Interactable } from '@xrift/world-components'
@@ -6,125 +6,155 @@ import { styles, type StyleId } from './effects/styles'
 import { random } from './transit'
 import { panel } from './effects/circuit'
 
-// Flat inlaid ornament. All lines, petals and stamens share a single draw.
-function ornament() {
-  const pos: number[] = [],
-    colors: number[] = []
-  function tri(a: number[], b: number[], c: number[], ink: string) {
-    const color = new T.Color(ink)
-    for (const p of [a, b, c]) {
-      pos.push(p[0], p[2] ?? 0, p[1])
-      colors.push(color.r, color.g, color.b)
-    }
+// Bake the engraving once per pad. Mipmaps keep oblique, sub-pixel lines
+// stable without stacking coplanar geometry or relying on scene lighting.
+function seal(style: StyleId) {
+  const shadow = style === 'shadow',
+    night = style === 'night',
+    off = style === 'off'
+  const canvas = document.createElement('canvas')
+  canvas.width = canvas.height = 640
+  const g = canvas.getContext('2d')!
+  g.translate(320, 320)
+  const gold = shadow ? '#c4abff' : night ? '#b8eaff' : off ? '#d5dee8' : '#ffd69d'
+  const ink = shadow ? '#100921' : night ? '#101037' : off ? '#213046' : '#4a112f'
+  const accent = shadow ? '#7954d9' : night ? '#9482ff' : off ? '#7385a4' : '#ef6f99'
+  const light = night ? '#cefaff' : shadow ? '#eee4ff' : '#fff1df'
+  const ring = (r: number, width: number, c: string, a = 0, b = 2 * Math.PI) => {
+    g.strokeStyle = c
+    g.lineWidth = width
+    g.beginPath()
+    g.arc(0, 0, r, a, b)
+    g.stroke()
   }
-  const polar = (a: number, r: number, h: number) => [Math.sin(a) * r, Math.cos(a) * r, h]
-  function ring(r: number, w: number, h: number, ink: string, count = 96, gap = 0) {
-    for (let i = 0; i < count; i++) {
-      const a = (i * 2 * Math.PI) / count,
-        b = ((i + 1 - gap) * 2 * Math.PI) / count
-      const p = polar(a, r, h),
-        q = polar(b, r, h),
-        s = polar(a, r + w, h),
-        t = polar(b, r + w, h)
-      tri(p, q, t, ink)
-      tri(p, t, s, ink)
-    }
+  const ray = (y: number, w: number, h: number, color: string) => {
+    g.fillStyle = color
+    g.beginPath()
+    g.moveTo(0, y - h)
+    g.lineTo(w, y)
+    g.lineTo(0, y + h)
+    g.lineTo(-w, y)
+    g.closePath()
+    g.fill()
   }
-  const gold = '#ffd897',
-    rose = '#ff80aa',
-    pearl = '#fff3df'
-  ring(0.49, 0.065, 0, '#6d284e')
-  ring(0.492, 0.006, 0.001, gold)
-  ring(0.549, 0.008, 0.001, gold)
-  ring(0.516, 0.012, 0.002, pearl, 40, 0.24)
-  ring(0.58, 0.004, 0.002, rose)
-  ring(0.405, 0.004, 0.002, rose, 60, 0.12)
-  ring(0, 0.32, 0.002, '#571f47')
-  ring(0.318, 0.008, 0.003, gold)
+  const tint = g.createRadialGradient(0, 0, 0, 0, 0, 317)
+  tint.addColorStop(0, accent + '69')
+  tint.addColorStop(0.56, ink + 'd8')
+  tint.addColorStop(0.77, ink + 'f6')
+  tint.addColorStop(0.82, accent + '5c')
+  tint.addColorStop(1, accent + '00')
+  g.fillStyle = tint
+  g.fillRect(-320, -320, 640, 640)
+  g.shadowColor = accent
+  g.shadowBlur = 13
+  ring(249, 7, accent)
+  ring(258, 2.4, gold)
+  ring(214, 3, gold + 'd9')
+  g.shadowBlur = 0
   for (let i = 0; i < 10; i++) {
-    const t = (Math.PI * i) / 5
-    const b = polar(t, 0.344, 0.003),
-      c = polar(t, 0.482, 0.003)
-    tri(b, c, polar(t + 0.064, 0.404, 0.003), gold)
-    tri(b, c, polar(t - 0.064, 0.404, 0.003), rose)
-    const k = t + Math.PI / 10
-    tri(polar(k, 0.56, 0), polar(k - 0.025, 0.593, 0), polar(k, 0.63, 0), pearl)
-    tri(polar(k, 0.56, 0), polar(k + 0.025, 0.593, 0), polar(k, 0.63, 0), rose)
+    g.save()
+    g.rotate((i * Math.PI) / 5)
+    ring(273, 2, accent, 0.066, 0.562)
+    ring(232, 4, light, 0.086, 0.24)
+    ring(232, 4, light, 0.388, 0.542)
+    ray(232, 7, 17, gold)
+    ray(270, 8, 19, light)
+    ray(298, 3, 5, gold)
+    g.rotate(Math.PI / 10)
+    ray(232, 4, 7, accent)
+    g.restore()
   }
-  for (let i = 0; i < 5; i++) {
-    const angle = (i * 2 * Math.PI) / 5 + Math.PI
-    const point = (x: number, y: number, h = 0.005) => [
-      x * Math.cos(angle) + y * Math.sin(angle),
-      y * Math.cos(angle) - x * Math.sin(angle),
-      h,
-    ]
-    const start = point(0, 0.016)
-    for (const sign of [-1, 1]) {
-      let last = start
-      for (let k = 1; k <= 18; k++) {
-        const a = (Math.PI * k) / 18
-        const p = point(
-          sign * Math.sin(a) * (0.084 + 0.039 * Math.sin(a / 2)),
-          0.016 + 0.124 * (1 - Math.cos(a)) + 0.028 * Math.sin(a) * Math.sin(a / 2),
-        )
-        tri(start, last, p, sign === -1 ? '#ff76a6' : '#ffb8cb')
-        last = p
-      }
-      tri(
-        point(0.005 * sign, 0.025, 0.008),
-        point(0.02 * sign, 0.114, 0.008),
-        point(0.04 * sign, 0.14, 0.008),
-        pearl,
-      )
+  if (shadow) {
+    g.fillStyle = '#090417'
+    g.beginPath()
+    g.arc(0, 0, 206, 0, 2 * Math.PI)
+    g.fill()
+    const moon = g.createLinearGradient(-125, 115, 40, -150)
+    moon.addColorStop(0, '#7c59da')
+    moon.addColorStop(0.52, gold)
+    moon.addColorStop(1, light)
+    g.fillStyle = moon
+    g.beginPath()
+    g.arc(-8, 0, 153, 0, 2 * Math.PI)
+    g.fill()
+    g.fillStyle = '#090417'
+    g.beginPath()
+    g.arc(38, -41, 148, 0, 2 * Math.PI)
+    g.fill()
+    g.save()
+    g.translate(34, -23)
+    for (const [x, y, w] of [
+      [0, 0, 17],
+      [-71, -47, 6],
+      [53, 60, 7],
+      [47, -86, 4],
+      [-49, 68, 4],
+    ]) {
+      g.save()
+      g.translate(x, y)
+      ray(0, w, w * 3, light)
+      g.rotate(Math.PI / 2)
+      ray(0, w * 0.62, w * 2, gold)
+      g.restore()
     }
+    g.restore()
+    ring(178, 2, accent, 0.03, 3.47)
+  } else if (!off) {
+    const petal = g.createLinearGradient(0, 12, 0, 181)
+    petal.addColorStop(0, accent)
+    petal.addColorStop(0.72, night ? '#bd9bff' : '#ffabbc')
+    petal.addColorStop(1, light)
+    for (let i = 0; i < 5; i++) {
+      g.rotate((Math.PI * 2) / 5)
+      g.fillStyle = petal
+      g.beginPath()
+      g.moveTo(0, 20)
+      g.bezierCurveTo(-34, 51, -108, 141, -18, 179)
+      g.quadraticCurveTo(-6, 173, 0, 151)
+      g.quadraticCurveTo(8, 171, 21, 177)
+      g.bezierCurveTo(94, 140, 49, 71, 0, 20)
+      g.fill()
+      ray(99, 3.5, 51, light)
+      g.save()
+      g.rotate(Math.PI / 5)
+      ray(153, 12, 41, gold)
+      ray(153, 5, 21, ink)
+      ray(95, 3, 6, light)
+      g.restore()
+    }
+    ring(20, 22, ink)
+    ring(17, 7, gold)
+    ring(4, 8, light)
+  } else {
+    ring(132, 6, light, 0.6, Math.PI * 2 - 0.6)
+    ray(0, 15, 42, gold)
   }
-  ring(0, 0.039, 0.009, gold, 32)
-  const geo = new T.BufferGeometry()
-  geo.setAttribute('position', new T.Float32BufferAttribute(pos, 3))
-  geo.setAttribute('color', new T.Float32BufferAttribute(colors, 3))
-  return geo
+  const tex = new T.CanvasTexture(canvas)
+  tex.colorSpace = T.SRGBColorSpace
+  tex.anisotropy = 4
+  return tex
+}
+function Crest({ style }: { style: StyleId }) {
+  const map = useMemo(() => seal(style), [style])
+  useEffect(() => () => map.dispose(), [map])
+  return (
+    <mesh rotation-x={-Math.PI / 2} renderOrder={1}>
+      <planeGeometry args={[1.44, 1.44]} />
+      <meshBasicMaterial transparent map={map} toneMapped={false} depthWrite={false} />
+    </mesh>
+  )
 }
 export type Action = { id: string; text: string; press: () => void }
 export function Gate({ glow = false, style = 'sakura' }: { glow?: boolean; style?: StyleId }) {
   return (
     <group position-y={0.018}>
-      {style === 'shadow' ? (
-        <ShadowPad />
+      {style === 'shadow' || style === 'off' ? (
+        <Crest style={style} />
       ) : style === 'hologram' || style === 'lightning' ? (
         <CircuitPad bolt={style === 'lightning'} glow={glow} />
       ) : (
         <BlossomPad style={style} glow={glow} />
       )}
-    </group>
-  )
-}
-function ShadowPad() {
-  return (
-    <group rotation-x={-Math.PI / 2}>
-      <mesh>
-        <circleGeometry args={[0.567, 72]} />
-        <meshBasicMaterial toneMapped={false} color="#1a112b" />
-      </mesh>
-      <mesh position-z={0.002}>
-        <ringGeometry args={[0.554, 0.568, 96]} />
-        <meshBasicMaterial toneMapped={false} color="#c2a3ff" />
-      </mesh>
-      <mesh position-z={0.003}>
-        <ringGeometry args={[0.599, 0.604, 96]} />
-        <meshBasicMaterial toneMapped={false} color="#9071d7" />
-      </mesh>
-      <mesh position-z={0.004}>
-        <circleGeometry args={[0.34, 64]} />
-        <meshBasicMaterial toneMapped={false} color="#dac7ff" />
-      </mesh>
-      <mesh position={[0.1, 0.088, 0.006]}>
-        <circleGeometry args={[0.324, 64]} />
-        <meshBasicMaterial toneMapped={false} color="#1a112b" />
-      </mesh>
-      <mesh position={[0.21, 0.16, 0.008]} scale={[0.055, 0.105, 0.01]}>
-        <octahedronGeometry />
-        <meshBasicMaterial color="#ede6ff" toneMapped={false} />
-      </mesh>
     </group>
   )
 }
@@ -138,9 +168,8 @@ function CircuitPad({ bolt, glow }: { bolt: boolean; glow: boolean }) {
 }
 function BlossomPad({ style, glow }: { style: StyleId; glow: boolean }) {
   const parts = useMemo(() => {
-    const body = ornament(),
-      geo = styles[style].geometry()
-    const m = new T.MeshBasicMaterial({ side: T.DoubleSide, toneMapped: false })
+    const geo = styles[style].geometry()
+    const m = new T.MeshBasicMaterial({ side: T.DoubleSide, toneMapped: false, vertexColors: true })
     const petals = new T.InstancedMesh(geo, m, 18),
       rng = random(6)
     petals.frustumCulled = false
@@ -148,12 +177,10 @@ function BlossomPad({ style, glow }: { style: StyleId; glow: boolean }) {
     for (let i = 0; i < 18; i++) petals.setColorAt(i, new T.Color(palette[i % palette.length]))
     const angles = Array.from({ length: 18 }, () => rng() * Math.PI * 2)
     return {
-      body,
       petals,
       angles,
       dummy: new T.Object3D(),
       dispose() {
-        body.dispose()
         petals.dispose()
         geo.dispose()
         m.dispose()
@@ -177,14 +204,7 @@ function BlossomPad({ style, glow }: { style: StyleId; glow: boolean }) {
   })
   return (
     <>
-      <mesh geometry={parts.body}>
-        <meshBasicMaterial
-          color={style === 'night' ? '#b7c6ff' : 'white'}
-          side={T.DoubleSide}
-          vertexColors
-          toneMapped={false}
-        />
-      </mesh>
+      <Crest style={style} />
       <primitive object={parts.petals} />
     </>
   )

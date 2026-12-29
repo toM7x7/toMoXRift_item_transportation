@@ -15,9 +15,11 @@ import {
 } from '@xrift/world-components'
 import { Item } from './Item'
 import type { Point } from './transit'
+import { Gallery } from './Gallery'
 import './studio.css'
 
 const params = new URLSearchParams(location.search),
+  review = params.has('review'),
   card = params.has('card'),
   play = params.has('play'),
   film = params.has('film'),
@@ -61,6 +63,8 @@ const events: InstanceEventContextValue = {
 }
 const lab = {
   ready: false,
+  destination: [] as number[],
+  departures: [] as number[][],
   pitch: 0,
   calls: 0,
   events: [] as unknown[],
@@ -120,7 +124,7 @@ const teleport = {
   },
 }
 
-// Original stand-in, with an actual skeleton and three skin weights / body regions.
+// Original four-bone studio actor. No avatar assets are bundled.
 function doll() {
   const geometry: T.BufferGeometry[] = []
   const color = new T.Color()
@@ -155,61 +159,113 @@ function doll() {
   ) {
     part(new T.SphereGeometry(1, 24, 16).scale(w, h, d), x, y, z, c, bone, r)
   }
-  const hair = '#392547',
-    pink = '#e54878',
-    cream = '#ffe9cf',
-    gold = '#f9bb5b'
-  ball(0, 1.43, -0.086, 0.31, 0.32, 0.27, hair, 1)
-  ball(0, 1.405, 0.025, 0.257, 0.252, 0.235, cream, 1)
-  ball(-0.13, 1.58, 0.156, 0.19, 0.09, 0.105, hair, 1, 0.56)
-  ball(0.12, 1.58, 0.156, 0.17, 0.092, 0.11, hair, 1, -0.58)
-  ball(-0.21, 1.71, -0.04, 0.135, 0.137, 0.135, hair, 1)
-  ball(-0.225, 1.629, 0.04, 0.105, 0.044, 0.121, pink, 1)
+  const hair = '#261936',
+    plum = '#46223f',
+    cream = '#ffe2ce',
+    gold = '#f8c468'
+  const rose = '#b42454',
+    petal = '#ff7395',
+    midnight = '#232043'
+  // A single weighted mesh. Hem, obi, boots, hands and the hair ornaments
+  // all take part in the same material and surface sampling as a VRM.
+  const band = (top: number, bottom: number, y: number, h: number, c: string) =>
+    part(new T.CylinderGeometry(top, bottom, h, 48), 0, y, 0, c)
+  ball(0, 1.432, -0.065, 0.317, 0.329, 0.27, hair, 1)
+  ball(0, 1.405, 0.025, 0.256, 0.252, 0.235, cream, 1)
+  ball(0, 1.18, 0, 0.089, 0.144, 0.084, cream)
   for (const k of [-1, 1]) {
-    ball(0.105 * k, 1.395, 0.243, 0.019, 0.039, 0.014, hair, 1)
-    ball(0.16 * k, 1.338, 0.196, 0.037, 0.014, 0.015, '#fc9b9f', 1)
-    ball(0.241 * k, 1.337, 0.047, 0.05, 0.15, 0.1, hair, 1)
-    ball(0.094 * k, 0.323, 0, 0.065, 0.248, 0.068, cream)
-    ball(0.097 * k, 0.071, 0.045, 0.085, 0.064, 0.135, hair)
-    ball(0.097 * k, 0.102, 0.09, 0.089, 0.04, 0.05, pink)
-    const angle = k === 1 ? -0.83 : 0.9
-    part(new T.CylinderGeometry(0.079, 0.142, 0.41, 24), 0.303 * k, 1.059, 0, pink, k === 1 ? 2 : 0, angle)
-    ball(0.516 * k, 1.233, 0.012, 0.064, 0.097, 0.076, cream, k === 1 ? 2 : 0, angle)
+    ball(0.25 * k, 1.37, 0.015, 0.048, 0.061, 0.045, cream, 1)
+    ball(0.248 * k, 1.412, 0.068, 0.056, 0.204, 0.068, plum, 1, 0.095 * k)
+    ball(0.26 * k, 1.3, 0.013, 0.055, 0.18, 0.05, hair, 1, -0.115 * k)
+    ball(0.28 * k, 1.55, -0.066, 0.105, 0.116, 0.115, hair, 1)
+    ball(0.272 * k, 1.51, -0.041, 0.116, 0.025, 0.111, rose, 1, 0.35 * k)
+    ball(0.266 * k, 1.535, -0.036, 0.111, 0.009, 0.117, gold, 1, 0.35 * k)
+    const xx = 0.099 * k
+    ball(xx, 1.392, 0.24, 0.035, 0.055, 0.017, hair, 1)
+    ball(xx, 1.382, 0.248, 0.024, 0.035, 0.011, '#783448', 1)
+    ball(xx, 1.393, 0.252, 0.018, 0.028, 0.009, '#361b38', 1)
+    ball(xx - 0.008, 1.413, 0.261, 0.011, 0.012, 0.005, '#fffff0', 1)
+    ball(xx + 0.006, 1.365, 0.258, 0.012, 0.005, 0.003, '#ffb377', 1)
+    ball(xx + 0.021 * k, 1.429, 0.243, 0.034, 0.009, 0.008, hair, 1, 0.33 * k)
+    ball(xx, 1.477, 0.225, 0.04, 0.006, 0.007, plum, 1, -0.08 * k)
+    ball(0.15 * k, 1.341, 0.208, 0.033, 0.01, 0.01, '#ff9997', 1, -0.08 * k)
+    ball(0.25 * k, 1.244, 0.11, 0.019, 0.034, 0.019, gold, 1)
+    ball(0.095 * k, 0.324, 0.005, 0.069, 0.257, 0.072, '#fff4ec')
+    ball(0.1 * k, 0.079, 0.043, 0.085, 0.079, 0.134, midnight)
+    ball(0.1 * k, 0.037, 0.045, 0.089, 0.035, 0.139, hair)
+    part(new T.CylinderGeometry(0.083, 0.079, 0.154, 24), 0.1 * k, 0.161, 0.006, midnight)
+    part(new T.CylinderGeometry(0.085, 0.085, 0.019, 24), 0.1 * k, 0.229, 0.005, gold)
+    ball(0.1 * k, 0.157, 0.085, 0.027, 0.027, 0.013, rose)
+    const bone = k === 1 ? 2 : 3
+    ball(0.16 * k, 1.091, 0, 0.098, 0.092, 0.109, rose, bone)
+    part(new T.CylinderGeometry(0.092, 0.145, 0.369, 28), 0.258 * k, 0.959, 0, rose, bone, 0.58 * k)
+    part(new T.CylinderGeometry(0.142, 0.146, 0.023, 28), 0.35 * k, 0.823, 0, gold, bone, 0.58 * k)
+    part(new T.CylinderGeometry(0.133, 0.138, 0.047, 28), 0.36 * k, 0.804, 0, midnight, bone, 0.58 * k)
+    ball(0.399 * k, 0.744, 0.028, 0.054, 0.083, 0.048, cream, bone, 0.53 * k)
+    ball(0.372 * k, 0.745, 0.07, 0.024, 0.043, 0.023, cream, bone, 0.3 * k)
+    for (let j = 0; j < 3; j++)
+      ball(k * (0.285 + j * 0.026), 0.93 - 0.027 * j, 0.122, 0.014, 0.014, 0.01, petal, bone)
   }
-  part(new T.CylinderGeometry(0.167, 0.108, 0.323, 30), 0, 1.061, 0, pink)
-  part(new T.CylinderGeometry(0.12, 0.274, 0.421, 36), 0, 0.681, 0, '#f77091')
-  part(new T.CylinderGeometry(0.141, 0.131, 0.123, 36), 0, 0.917, 0, hair)
-  part(new T.CylinderGeometry(0.143, 0.142, 0.027, 36), 0, 0.915, 0, gold)
-  ball(0, 0.915, 0.151, 0.045, 0.045, 0.018, gold)
-  ball(0, 1.19, 0, 0.18, 0.06, 0.17, '#fff3e8')
-  for (let i = 0; i < 5; i++)
-    ball(
-      0.263 + 0.058 * Math.cos(i * 1.256),
-      1.557 + 0.058 * Math.sin(i * 1.256),
-      0.164,
-      0.044,
-      0.044,
-      0.032,
-      '#ff7897',
-      1,
-    )
-  ball(0.263, 1.557, 0.189, 0.032, 0.032, 0.026, gold, 1)
+  ball(-0.132, 1.592, 0.157, 0.219, 0.093, 0.104, plum, 1, 0.67)
+  ball(0.12, 1.588, 0.15, 0.175, 0.091, 0.118, hair, 1, -0.73)
+  ball(-0.018, 1.591, 0.207, 0.113, 0.048, 0.076, hair, 1, 0.77)
+  ball(-0.158, 1.637, 0.207, 0.086, 0.009, 0.015, '#88506a', 1, 0.51)
+  ball(0.116, 1.655, 0.211, 0.066, 0.008, 0.017, '#74435e', 1, -0.49)
+  part(new T.TorusGeometry(0.042, 0.005, 8, 18, 1.36), 0, 1.351, 0.247, '#a74351', 1, -2.25)
+  band(0.169, 0.114, 1.045, 0.257, midnight)
+  band(0.113, 0.309, 0.726, 0.406, rose)
+  band(0.278, 0.313, 0.54, 0.067, midnight)
+  band(0.301, 0.311, 0.561, 0.014, gold)
+  band(0.312, 0.316, 0.509, 0.012, petal)
+  band(0.141, 0.14, 0.906, 0.119, '#ecac4c')
+  band(0.143, 0.144, 0.918, 0.03, rose)
+  for (const k of [-1, 1]) {
+    ball(0.043 * k, 1.083, 0.129, 0.026, 0.101, 0.025, '#fff0dc', 0, -k * 0.575)
+    ball(0.095 * k, 0.889, -0.13, 0.138, 0.089, 0.074, rose, 0, 0.38 * k)
+  }
+  for (let j = 0; j < 18; j++) {
+    const a = (j * Math.PI) / 9
+    ball(0.284 * Math.sin(a), 0.592, 0.284 * Math.cos(a), 0.012, 0.02, 0.012, gold)
+    ball(0.245 * Math.sin(a), 0.67, 0.245 * Math.cos(a), 0.021, 0.052, 0.021, petal, 0, 0.23 * Math.sin(a))
+  }
+  function blossom(x: number, y: number, z: number, r: number, bone: number) {
+    for (let i = 0; i < 5; i++) {
+      const a = (i * 2 * Math.PI) / 5
+      ball(
+        x + r * 0.63 * Math.sin(a),
+        y + r * 0.63 * Math.cos(a),
+        z,
+        r * 0.37,
+        r * 0.56,
+        r * 0.27,
+        i % 2 ? petal : '#ffb6c4',
+        bone,
+        -a,
+      )
+    }
+    ball(x, y, z + 0.022, r * 0.28, r * 0.28, r * 0.23, gold, bone)
+  }
+  blossom(0.255, 1.58, 0.173, 0.082, 1)
+  blossom(0.2, 1.645, 0.183, 0.048, 1)
+  blossom(0.012, 0.923, 0.153, 0.048, 0)
   const mesh = new T.SkinnedMesh(
     mergeGeometries(geometry)!,
     new T.MeshStandardMaterial({ vertexColors: true }),
   )
   const hips = new T.Bone(),
     head = new T.Bone(),
-    arm = new T.Bone()
+    arm = new T.Bone(),
+    left = new T.Bone()
   hips.name = 'hips'
   head.name = 'head'
   arm.name = 'arm'
   hips.position.y = 0.86
   head.position.y = 0.57
-  arm.position.set(0.15, 0.36, 0)
-  hips.add(head, arm)
+  arm.position.set(0.15, 0.23, 0)
+  left.position.set(-0.15, 0.23, 0)
+  hips.add(head, arm, left)
   mesh.add(hips)
-  mesh.bind(new T.Skeleton([hips, head, arm]))
+  mesh.bind(new T.Skeleton([hips, head, arm, left]))
   mesh.rotation.y = 0.22
   return mesh
 }
@@ -227,7 +283,8 @@ function Actor({ model }: { model: T.Object3D }) {
   useFrame(() => {
     if (remote && lab.renderedFeet) root.position.fromArray(lab.renderedFeet)
     else root.position.copy(p)
-    if (remote) lab.subject = model
+    if (remote && !review) lab.subject = model
+    if (review && model instanceof T.SkinnedMesh) lab.subject = model
     root.updateMatrixWorld(true)
   }, -1)
   return <primitive object={root} />
@@ -235,9 +292,12 @@ function Actor({ model }: { model: T.Object3D }) {
 function Probe() {
   const { interactableObjects } = useXRift()
   const { getLocalMovement } = useUsers()
-  useFrame(({ scene, camera, gl }) => {
+  useFrame(({ scene, camera, gl, advance, setFrameloop }) => {
+    if (review && !lab.ready) Object.assign(lab, { scene, camera, gl, advance, setFrameloop })
     if (play && !lab.ready) camera.rotation.set(0, 0, 0)
     lab.pitch = camera.rotation.x
+    if (play)
+      lab.destination = scene.getObjectByName('stand-B')?.getWorldPosition(new T.Vector3()).toArray() ?? []
     lab.ready = true
     const actions = [...interactableObjects].filter((o) => o.userData.enabled)
     lab.actions = actions.map((o) => o.userData.id)
@@ -275,6 +335,7 @@ function Probe() {
           lab.snapshots[shot] = gl.domElement.toDataURL('image/png')
         })
     }
+    if (play && fx && !lab.active) lab.departures.push(lab.feet.slice())
     lab.active = !!fx
     lab.surface = !!fx?.userData.surface
   })
@@ -351,11 +412,12 @@ function Studio() {
             fov: card ? 36 : 34,
           }}
           onCreated={({ camera }) => camera.lookAt(card ? -1.64 : 0, card ? 0.91 : 1.11, 0)}
-          gl={{ antialias: true }}
+          gl={{ antialias: true, preserveDrawingBuffer: review }}
         >
           <color attach="background" args={[film ? '#030518' : '#32162f']} />
-          <fog attach="fog" args={[film ? '#030518' : '#32162f', 2.8, 13]} />
-          {film && <gridHelper args={[30, 60, 0x243c62, 0x172847]} position-y={-0.002} />}
+          <fog attach="fog" args={[film ? '#030518' : '#32162f', review ? 4.6 : 2.8, 13]} />
+          {film && !review && <gridHelper args={[30, 60, 0x243c62, 0x172847]} position-y={-0.002} />}
+          {review && !params.has('day') && <Gallery />}
           <Suspense fallback={null}>
             <Physics>
               <XRiftProvider

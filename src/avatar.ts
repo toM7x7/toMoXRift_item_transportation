@@ -1,5 +1,6 @@
 import {
-  DoubleSide,
+  Color,
+  MeshStandardMaterial,
   MeshBasicMaterial,
   Vector3,
   type Mesh,
@@ -141,11 +142,12 @@ export function makeSkin(
   handoff = { hidden: false },
 ) {
   const cut = { value: 0 },
+    blend = { value: 1 },
     mode = { value: 0 },
     sink = { value: 0 },
     origin = { value: new Vector3() },
     near = { value: 0 }
-  const variants = new Map<Material, MeshBasicMaterial>(),
+  const variants = new Map<Material, MeshBasicMaterial | MeshStandardMaterial>(),
     saved: Swap[] = []
   // Swap just the captured mesh materials. Hiding the parent would also
   // suppress unrelated children such as held objects and interaction targets.
@@ -157,29 +159,60 @@ export function makeSkin(
     let v = variants.get(m)
     if (v) return v
     const base = m as MeshBasicMaterial
-    v = new MeshBasicMaterial({
-      color,
-      side: DoubleSide,
-      toneMapped: false,
+    // Retain the shaded base through the wash. An unlit copy of a lit
+    // texture produces a single-frame flash before the first tint appears.
+    const options = {
+      color: base.color ?? 0xffffff,
+      vertexColors: !!base.vertexColors,
+      side: m.side,
+      transparent: m.transparent,
+      opacity: m.opacity,
+      depthWrite: m.depthWrite,
+      depthTest: m.depthTest,
       map: base.map ?? null,
       alphaMap: base.alphaMap ?? null,
       visible: m.visible && m.colorWrite && m.opacity > 0.01,
-      alphaTest: Math.max(0.1, m.alphaTest),
-      fog: false,
-    })
+      alphaTest: m.transparent ? m.alphaTest : Math.max(0.1, m.alphaTest),
+      fog: base.fog !== false,
+      toneMapped: m.toneMapped,
+    } as const
+    v =
+      m instanceof MeshStandardMaterial
+        ? new MeshStandardMaterial({
+            ...options,
+            roughness: m.roughness,
+            metalness: m.metalness,
+            emissive: m.emissive,
+            emissiveIntensity: m.emissiveIntensity,
+            emissiveMap: m.emissiveMap,
+            normalMap: m.normalMap,
+            normalScale: m.normalScale,
+            roughnessMap: m.roughnessMap,
+            metalnessMap: m.metalnessMap,
+          })
+        : new MeshBasicMaterial(options)
     v.onBeforeCompile = (s) => {
       Object.assign(s.uniforms, {
         flowerCut: cut,
+        flowerBlend: blend,
+        flowerTint: { value: new Color(color) },
         flowerFoot: origin,
         flowerNear: near,
         transferMode: mode,
         shadowDepth: sink,
       })
       s.vertexShader =
-        'uniform float shadowDepth; varying vec3 flowerPoint; varying float flowerDepth;\n' +
+        'uniform float shadowDepth; varying vec3 flowerPoint,flowerNormal; varying float flowerDepth;\n' +
         s.vertexShader.replace(
           '#include <project_vertex>',
           `#include <project_vertex>
+            // MeshBasicMaterial already skins the normals. Reuse them so
+            // the rim follows the rig smoothly on low-poly avatars.
+            #if defined(USE_SKINNING) || defined(USE_ENVMAP) || defined(STANDARD)
+              flowerNormal=transformedNormal*mat3(viewMatrix);
+            #else
+              flowerNormal=(normalMatrix*normal)*mat3(viewMatrix);
+            #endif
             flowerPoint=(modelMatrix*vec4(transformed,1.)).xyz;
             // Move the skinned vertices in world metres, after animation. Leave
             // the rig, physics capsule and the viewer's camera where they are.
@@ -191,36 +224,47 @@ export function makeSkin(
             flowerDepth=-mvPosition.z;`,
         )
       s.fragmentShader =
-        'uniform float flowerCut,flowerNear,transferMode; uniform vec3 flowerFoot; varying vec3 flowerPoint; varying float flowerDepth;\n' +
+        'uniform float flowerBlend,flowerCut,flowerNear,transferMode; uniform vec3 flowerFoot,flowerTint; varying vec3 flowerPoint,flowerNormal; varying float flowerDepth;\n' +
         s.fragmentShader.replace(
-          '#include <color_fragment>',
-          `{
+          '#include <fog_fragment>',
+          `#include <fog_fragment>
+          {
             vec3 p=flowerPoint-flowerFoot;
+            vec3 washColor;
+            vec3 flatN=cross(dFdx(flowerPoint),dFdy(flowerPoint));
+            vec3 n=dot(flowerNormal,flowerNormal)>.00001 ? normalize(flowerNormal) : normalize(flatN);
+            if(dot(n,flatN)<0.)n=-n;
+            float rim=pow(1.-clamp(abs(dot(n,normalize(cameraPosition-flowerPoint))),0.,1.),2.);
+            float facet=clamp(.45+.55*dot(n,normalize(vec3(-.4,.8,.6))),0.,1.);
+            float lineWidth=fwidth(p.y)*258.;
             if(flowerDepth<flowerNear)discard;
             if(transferMode==0.){
               float h=p.y+.07*sin(13.*p.x+7.*p.z)+.022*sin(47.*p.x-27.*p.z);
-              if(h<flowerCut)discard;
-              diffuseColor.rgb=mix(diffuse,vec3(1.,.88,.73),1.-smoothstep(0.,.06,h-flowerCut));
+              float edge=h-flowerCut;
+              if(edge<0.)discard;
+              vec3 silk=flowerTint*(.45+.72*pow(facet,1.6))+vec3(.48,.39,.38)*rim;
+              float halo=exp(-edge*21.);
+              washColor=mix(silk,vec3(1.,.91,.81),.84*halo)+flowerTint*halo*.6;
             }else{
-              // Plane and scan material are driven by the same physical height.
               float gap=(p.y-flowerCut)*sign(transferMode);
-              vec3 n=normalize(cross(dFdx(flowerPoint),dFdy(flowerPoint)));
-              float rim=pow(1.-clamp(abs(dot(n,normalize(cameraPosition-flowerPoint))),0.,1.),2.);
-              float stripes=.5+.5*cos(p.y*258.);
-              float facet=.5+.5*dot(n,normalize(vec3(-.4,.8,.6)));
               if(gap<0.)discard;
               if(transferMode==3.){
-                float edge=1.-smoothstep(0.,.052,gap);
+                float edge=exp(-gap*21.);
                 vec3 ink=vec3(.001,.0006,.003)+vec3(.013,.006,.027)*facet*facet;
-                diffuseColor.rgb=ink+vec3(.36,.17,.72)*(rim*.88+edge*.63);
+                float back=pow(max(0.,dot(n,normalize(vec3(-.8,.45,-.36)))),2.);
+                washColor=ink+vec3(.4,.18,.8)*(rim*.97+edge*.82+back*.32);
               }else if(transferMode==2.){
-                diffuseColor.rgb=mix(vec3(.21,.10,.68),vec3(1.,.88,.52),facet*.8+rim);
+                vec3 plasma=mix(vec3(.055,.022,.27),vec3(.55,.32,.99),facet*facet);
+                washColor=mix(plasma,vec3(1.,.92,.64),smoothstep(.19,.78,rim+.26*facet));
               }else{
-                float edge=1.-smoothstep(.003,.108,gap);
-                vec3 body=mix(vec3(.005,.045,.18),vec3(.035,.70,1.),.53*facet+.23*stripes);
-                diffuseColor.rgb=mix(body,vec3(.77,1.,1.),clamp(.85*rim+edge,0.,1.));
+                float stripes=.5+.5*cos(p.y*258.)*(1.-smoothstep(1.6,5.,lineWidth));
+                float pulse=exp(-gap*14.);
+                vec3 body=mix(vec3(.001,.02,.085),vec3(.018,.44,.92),.14+.66*facet*facet+.20*stripes);
+                body+=vec3(.01,.42,.56)*pulse;
+                washColor=mix(body,vec3(.71,.99,1.),clamp(.84*rim+exp(-gap*44.),0.,1.));
               }
             }
+            gl_FragColor.rgb=mix(gl_FragColor.rgb,linearToOutputTexel(vec4(washColor,1.)).rgb,flowerBlend);
           }`,
         )
     }
@@ -276,12 +320,20 @@ export function makeSkin(
     update(phase: number, foot: Vector3, first: boolean) {
       sink.value = 0
       mode.value = 0
-      active = phase > 0.265
+      active = phase > 0.16
+      blend.value = Math.min(1, Math.max(0, (phase - 0.16) / 0.22))
       origin.value.copy(foot)
       cut.value = phase >= 0.9 ? 1000 : phase < 0.43 ? -1000 : cutHeight(phase, height)
       near.value = first ? 0.27 : 0
     },
-    slice(floor: Vector3, first: boolean, level: number, kind: 'erase' | 'reveal' | 'charge' | 'normal') {
+    slice(
+      floor: Vector3,
+      first: boolean,
+      level: number,
+      kind: 'erase' | 'reveal' | 'charge' | 'normal',
+      strength = 1,
+    ) {
+      blend.value = strength
       sink.value = 0
       active = kind !== 'normal'
       origin.value.copy(floor)
@@ -289,7 +341,8 @@ export function makeSkin(
       mode.value = kind === 'reveal' ? -1 : kind === 'charge' ? 2 : 1
       cut.value = level
     },
-    submerge(floor: Vector3, first: boolean, depth: number, enabled: boolean) {
+    submerge(floor: Vector3, first: boolean, depth: number, enabled: boolean, strength = 1) {
+      blend.value = strength
       origin.value.copy(floor)
       near.value = first ? 0.38 : 0
       mode.value = 3

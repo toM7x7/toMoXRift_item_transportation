@@ -7,6 +7,9 @@ import type { VisualContext } from './bloom.ts'
 export function transfer(ctx: VisualContext, name: string) {
   const root = new T.Group()
   root.name = name
+  // Dwell can create a flight after the update loop. Keep the first draw
+  // from showing unpositioned geometry at the origin (including in mirrors).
+  root.visible = false
   let skin: ReturnType<typeof makeSkin> | undefined
   try {
     const target = ctx.allowSkin && locate(ctx.scene, ctx.id, ctx.local, ctx.foot, ctx.height)
